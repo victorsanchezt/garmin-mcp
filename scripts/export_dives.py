@@ -4,7 +4,7 @@ Usage:
     uv run python scripts/export_dives.py                 # writes dives.json here
     uv run python scripts/export_dives.py path/to/out.json
 
-The file holds only date, duration and max depth per dive: no login details.
+The file holds date, duration, max depth and a rounded location per dive: no login details.
 """
 import json
 import sys
@@ -25,6 +25,9 @@ snapshot = {
             "date": d["start_local"][:10],
             "minutes": d["minutes"],
             "max_depth_m": d["max_depth_m"],
+            # 3 decimals is about 100 m: plenty for a map pin, without pinpointing exact spots.
+            "lat": round(d["lat"], 3) if d["lat"] is not None else None,
+            "lon": round(d["lon"], 3) if d["lon"] is not None else None,
         }
         for d in dives
     ],
@@ -33,4 +36,5 @@ snapshot = {
 with open(out_path, "w") as f:
     json.dump(snapshot, f, indent=2)
 
-print(f"Saved {len(dives)} dives to {out_path}")
+located = sum(1 for d in snapshot["dives"] if d["lat"] is not None)
+print(f"Saved {len(dives)} dives to {out_path} ({located} with a location)")

@@ -21,7 +21,8 @@ def list_dives(max_minutes: float | None = None) -> list[dict]:
     """List the user's single-gas scuba dives from Garmin Connect, newest first.
 
     Set max_minutes to only return dives shorter than that.
-    Returns activity_id, local start time, duration in minutes and max depth in metres.
+    Returns activity_id, local start time, duration in minutes, max depth in metres,
+    and the GPS point (lat, lon) where the watch got a fix, or None if it had none.
     """
     dives = []
     with _client() as client:
@@ -48,6 +49,9 @@ def list_dives(max_minutes: float | None = None) -> list[dict]:
             "start_local": d["startTimeLocal"],
             "minutes": round(minutes, 1),
             "max_depth_m": round((d.get("maxDepth") or 0) / 100, 1),
+            # Dives often only have a fix after surfacing, so fall back to the end point.
+            "lat": d.get("startLatitude") or d.get("endLatitude"),
+            "lon": d.get("startLongitude") or d.get("endLongitude"),
         })
     return result
 
