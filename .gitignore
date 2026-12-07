@@ -9,3 +9,8 @@ wheels/
 # Virtual environments
 .venv
 .env
+
+# Local exports (can include location)
+dives.json
+sample_dive.json
+dive_trace_sample.json
