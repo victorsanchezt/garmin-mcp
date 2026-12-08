@@ -109,3 +109,7 @@ def _dive_details(activity_id: str) -> dict:
     if profile:
         result["avg_depth_m"] = round(sum(p[1] for p in profile) / len(profile), 1)
     return result
+
+
+if __name__ == "__main__":
+    mcp.run()  # talks to Claude over stdin/stdout
