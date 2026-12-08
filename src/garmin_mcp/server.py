@@ -4,9 +4,14 @@ from garmin_personal_api import (
     PersonalApiAuthenticator,
     resolve_api_key,
 )
+from garminconnect import Garmin
 from mcp.server import MCPServer
+from mcp.server.mcpserver.exceptions import ResourceNotFoundError
 
 mcp = MCPServer("garmin")
+
+TOKEN_DIR = "~/.garminconnect"  # saved by scripts/login_garminconnect.py; the depth trace is only in this API
+TRACE_STEP_SECONDS = 15  # one depth point per 15 s keeps an hour-long dive to ~240 points
 
 
 def _client() -> GarminPersonalApiClient:
@@ -81,6 +86,50 @@ def dive_summary() -> dict:
         "longest": {"minutes": longest["minutes"], "date": longest["start_local"][:10]},
         "first_dive": dives[-1]["start_local"][:10],
         "last_dive": dives[0]["start_local"][:10],
+    }  # no GPS here on purpose
+
+
+@mcp.resource(
+    "dives://{activity_id}",
+    name="dive",
+    title="One dive",
+    description="One dive by its activity_id: date, duration, max and average depth, coldest water, depth profile.",
+    mime_type="application/json",
+)
+def dive(activity_id: str) -> dict:
+    """A resource template: {activity_id} in the URI arrives here as an argument, so one function covers every dive."""
+    match = next((d for d in list_dives() if str(d["activity_id"]) == activity_id), None)
+    if match is None:
+        raise ResourceNotFoundError(f"No dive with activity_id {activity_id}. Use list_dives to find one.")
+
+    garmin = Garmin()
+    garmin.login(TOKEN_DIR)  # reuses saved tokens, no password
+    details = garmin.get_activity_details(activity_id, maxchart=5000)
+    # Garmin sends a table: metricDescriptors names the columns, each row holds a list of numbers.
+    col = {m["key"]: m["metricsIndex"] for m in details.get("metricDescriptors", [])}
+    buckets: dict[int, list[float]] = {}
+    temps = []
+    if "directDepth" in col and "sumDuration" in col:
+        for row in details.get("activityDetailMetrics", []):
+            m = row["metrics"]
+            t, depth = m[col["sumDuration"]], m[col["directDepth"]]
+            if t is None or depth is None:
+                continue
+            buckets.setdefault(int(t // TRACE_STEP_SECONDS), []).append(depth)
+            temp = m[col["directAirTemperature"]] if "directAirTemperature" in col else None
+            if temp is not None and depth > 3:  # below 3 m the sensor reads the water, not your wrist
+                temps.append(temp)
+    profile = [[b * TRACE_STEP_SECONDS, round(sum(v) / len(v), 1)] for b, v in sorted(buckets.items())]
+
+    return {
+        "activity_id": match["activity_id"],
+        "start_local": match["start_local"],
+        "minutes": match["minutes"],
+        "max_depth_m": match["max_depth_m"],
+        "avg_depth_m": round(sum(p[1] for p in profile) / len(profile), 1) if profile else None,
+        "coldest_water_c": min(temps) if temps else None,
+        "profile_step_seconds": TRACE_STEP_SECONDS,
+        "depth_profile": profile,  # [[seconds, depth_m], ...]
     }  # no GPS here on purpose
 
 
