@@ -10,6 +10,7 @@ No Node or MCP Inspector needed. Nothing here includes GPS.
 """
 import asyncio
 import json
+import os
 import sys
 
 from mcp.client import Client
@@ -19,7 +20,9 @@ OUT = "resources_check.json"
 
 
 async def main() -> None:
-    server = StdioServerParameters(command=sys.executable, args=["-m", "garmin_mcp.server"])
+    # Pass your whole environment on: the SDK only forwards a few variables by default,
+    # which would drop your Garmin API key.
+    server = StdioServerParameters(command=sys.executable, args=["-m", "garmin_mcp.server"], env=dict(os.environ))
     report: dict = {}
     async with Client(server) as client:
         listed = await client.list_resources()
@@ -29,9 +32,12 @@ async def main() -> None:
 
         uris = [str(r.uri) for r in listed.resources]
         if templates.resource_templates:
-            dives = (await client.call_tool("list_dives", {})).structured_content["result"]
-            newest_id = str(dives[0]["activity_id"])
-            uris += [t.uri_template.replace("{activity_id}", newest_id) for t in templates.resource_templates]
+            called = await client.call_tool("list_dives", {})
+            if called.is_error:
+                report["list_dives error"] = [c.model_dump(exclude_none=True) for c in called.content]
+            else:
+                newest_id = str(called.structured_content["result"][0]["activity_id"])
+                uris += [t.uri_template.replace("{activity_id}", newest_id) for t in templates.resource_templates]
 
         report["resources/read"] = {}
         for uri in uris:
