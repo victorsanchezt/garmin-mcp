@@ -16,14 +16,8 @@ def _client() -> GarminPersonalApiClient:
     return GarminPersonalApiClient(token.access_token)
 
 
-@mcp.tool()
-def list_dives(max_minutes: float | None = None) -> list[dict]:
-    """List the user's single-gas scuba dives from Garmin Connect, newest first.
-
-    Set max_minutes to only return dives shorter than that.
-    Returns activity_id, local start time, duration in minutes, max depth in metres,
-    and the GPS point (lat, lon) where the watch got a fix, or None if it had none.
-    """
+def _fetch_dives() -> list[dict]:
+    """Every single-gas scuba dive in Garmin Connect, newest first, as Garmin sends them."""
     dives = []
     with _client() as client:
         start = 0
@@ -38,9 +32,19 @@ def list_dives(max_minutes: float | None = None) -> list[dict]:
                 break
             dives.extend(page)
             start += 100
+    return dives
 
+
+@mcp.tool()
+def list_dives(max_minutes: float | None = None) -> list[dict]:
+    """List the user's single-gas scuba dives from Garmin Connect, newest first.
+
+    Set max_minutes to only return dives shorter than that.
+    Returns activity_id, local start time, duration in minutes, max depth in metres,
+    and the GPS point (lat, lon) where the watch got a fix, or None if it had none.
+    """
     result = []
-    for d in dives:
+    for d in _fetch_dives():
         minutes = (d.get("duration") or 0) / 60
         if max_minutes is not None and minutes >= max_minutes:
             continue
@@ -54,6 +58,30 @@ def list_dives(max_minutes: float | None = None) -> list[dict]:
             "lon": d.get("startLongitude") or d.get("endLongitude"),
         })
     return result
+
+
+@mcp.resource(
+    "dives://summary",
+    name="dive_summary",
+    title="Dive log summary",
+    description="Totals across all dives: count, time underwater, deepest, longest, first and last.",
+    mime_type="application/json",
+)
+def dive_summary() -> dict:
+    """A resource is read-only data at an address. The app or a prompt attaches it; Claude doesn't call it."""
+    dives = list_dives()  # reuse the tool's cleaned-up fields
+    if not dives:
+        return {"dives": 0}
+    deepest = max(dives, key=lambda d: d["max_depth_m"])
+    longest = max(dives, key=lambda d: d["minutes"])
+    return {
+        "dives": len(dives),
+        "total_hours_underwater": round(sum(d["minutes"] for d in dives) / 60, 1),
+        "deepest": {"max_depth_m": deepest["max_depth_m"], "date": deepest["start_local"][:10]},
+        "longest": {"minutes": longest["minutes"], "date": longest["start_local"][:10]},
+        "first_dive": dives[-1]["start_local"][:10],
+        "last_dive": dives[0]["start_local"][:10],
+    }  # no GPS here on purpose
 
 
 if __name__ == "__main__":
