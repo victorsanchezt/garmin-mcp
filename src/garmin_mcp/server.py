@@ -1,10 +1,16 @@
 """Garmin MCP server: lets Claude read the user's Garmin Connect data.
 
-This file is only the MCP layer: which tools and resources to offer.
+This file is only the MCP layer: which tools, resources and prompts to offer.
 Fetching is done by official.py (Garmin's Personal API) and unofficial.py (garminconnect).
 """
+import json
+from typing import Annotated
+
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ResourceNotFoundError
+from mcp.server.mcpserver.prompts.base import UserMessage
+from mcp_types import EmbeddedResource, TextResourceContents
+from pydantic import Field
 
 from garmin_mcp import official, unofficial
 
@@ -110,6 +116,34 @@ def _dive_details(activity_id: str) -> dict:
         result["avg_depth_m"] = round(sum(p[1] for p in profile) / len(profile), 1)
     return result
 
+
+
+def _embed(uri: str, data: dict) -> EmbeddedResource:
+    """Wrap a resource's data so a prompt can carry it inside a message, like an attached file."""
+    return EmbeddedResource(
+        type="resource",
+        resource=TextResourceContents(uri=uri, mime_type="application/json", text=json.dumps(data, indent=2)),
+    )
+
+
+@mcp.prompt(title="Review my dive log")
+def review_dive_log(
+    year: Annotated[str | None, Field(description="Only review dives from this year, e.g. 2026")] = None,
+) -> list[UserMessage]:
+    """Review my diving: trends in depth, duration and how often I dive. Optionally for one year."""
+    # A prompt is a ready-made request the user picks (often from a slash menu). It can't call tools,
+    # but it can carry resources: here the summary goes in first, so Claude starts with the big picture.
+    scope = f"my dives in {year}" if year else "all my dives"
+    return [
+        UserMessage(_embed("dives://summary", dive_summary())),
+        UserMessage(
+            f"Review {scope}. The summary above has my totals. Use list_dives for the dive-by-dive data"
+            + (f" and keep only dives from {year}" if year else "")
+            + ". Look for trends in max depth, duration and how often I dive, call out anything unusual"
+            " (like very short dives that may be test recordings), and finish with two or three"
+            " concrete suggestions for my next dive trip. Keep it short and use metres and minutes."
+        ),
+    ]
 
 if __name__ == "__main__":
     mcp.run()  # talks to Claude over stdin/stdout
