@@ -145,5 +145,24 @@ def review_dive_log(
         ),
     ]
 
+
+@mcp.prompt(title="Debrief a dive")
+def debrief_dive(
+    activity_id: Annotated[str, Field(description="The dive's activity_id, from list_dives")],
+) -> list[UserMessage]:
+    """Debrief one dive from its depth profile: descent, bottom phase, ascent and safety stop."""
+    # Same function as the dives://{activity_id} resource and the get_dive tool, embedded so Claude
+    # starts with this exact dive and doesn't have to go looking for it.
+    return [
+        UserMessage(_embed(f"dives://{activity_id}", _dive_details(activity_id))),
+        UserMessage(
+            "Debrief this dive like a dive buddy reviewing my computer afterwards. Using the depth profile"
+            " (seconds, metres), describe the descent, the bottom phase and the ascent. Was the ascent"
+            " controlled? Did I do a safety stop around 5 m for about 3 minutes? Compare its depth and"
+            " length with my other dives if list_dives helps. If the profile is missing, say so and debrief"
+            " from the summary fields. Keep it short and use metres and minutes."
+        ),
+    ]
+
 if __name__ == "__main__":
     mcp.run()  # talks to Claude over stdin/stdout
