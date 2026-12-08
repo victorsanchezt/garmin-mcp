@@ -14,3 +14,7 @@ wheels/
 dives.json
 sample_dive.json
 dive_trace_sample.json
+
+# MCP capture for the website guide (includes locations)
+mcp_exchange.json
+mcp_server.log
