@@ -2,7 +2,7 @@
 
 An MCP server that lets Claude, or any other MCP client, read my scuba dive data from Garmin Connect.
 
-I built it to learn MCP with a practical example: in the AI future we're moving towards, MCPs are the new APIs. A step-by-step guide to how it works and how I built it is on my website.
+I built it to learn MCP with a practical example: in the AI future we're moving towards, MCPs are the new APIs. A step-by-step guide to how it works and how I built it is on my website: [Guide: What is an MCP?](https://vsanchez.pages.dev/guides/mcp/).
 
 ## How it fits together
 
