@@ -4,6 +4,8 @@ This file is only the MCP layer: which tools, resources and prompts to offer.
 Fetching is done by official.py (Garmin's Personal API) and unofficial.py (garminconnect).
 """
 import json
+import statistics
+from datetime import datetime, timedelta
 from typing import Annotated
 
 from mcp.server import MCPServer
@@ -46,7 +48,7 @@ def list_dives(max_minutes: float | None = None) -> list[dict]:
     "dives://summary",
     name="dive_summary",
     title="Dive log summary",
-    description="Totals across all dives: count, time underwater, deepest, longest, first and last.",
+    description="Totals across all dives: count, time underwater, deepest, longest, first and last, usual safety stop.",
     mime_type="application/json",
 )
 def dive_summary() -> dict:
@@ -63,7 +65,29 @@ def dive_summary() -> dict:
         "longest": {"minutes": longest["minutes"], "date": longest["start_local"][:10]},
         "first_dive": dives[-1]["start_local"][:10],
         "last_dive": dives[0]["start_local"][:10],
+        "safety_stops": _safety_stop_summary(dives),
     }  # no GPS here on purpose
+
+
+def _safety_stop_summary(dives: list[dict]) -> dict:
+    """Your usual safety-stop steadiness, recomputed on every read so a new dive counts straight away.
+
+    Needs every dive's depth trace: the first read downloads them all (slow), later reads use the cache.
+    """
+    try:
+        stops = [s for d in dives if (s := unofficial.dive_metrics(str(d["activity_id"]))["safety_stop"])]
+    except Exception as e:
+        return {"note": f"Unavailable from the unofficial garminconnect API: {e}"}
+    if not stops:
+        return {"dives_with_stop": 0}
+    sds = [s["fluctuation_sd_m"] for s in stops]
+    return {
+        "dives_with_stop": len(stops),
+        "mean_fluctuation_sd_m": round(statistics.fmean(sds), 2),
+        "spread_of_fluctuation_sd_m": round(statistics.pstdev(sds), 2),  # how much that varies dive to dive
+        "mean_duration_s": round(statistics.fmean(s["duration_s"] for s in stops)),
+        "mean_depth_m": round(statistics.fmean(s["mean_depth_m"] for s in stops), 2),
+    }
 
 
 # One function, two doors: the resource is attached by you or a prompt (deterministic),
@@ -83,38 +107,57 @@ def dive(activity_id: str) -> dict:
 @mcp.tool()
 def get_dive(activity_id: int) -> dict:
     """Get one dive's details by activity_id (from list_dives): date, duration in minutes,
-    max and average depth in metres, coldest water temperature, and the depth profile
-    as [seconds, depth_m] pairs every 15 seconds. No GPS.
+    max and average depth in metres, coldest water temperature, surface interval since the
+    previous dive, safety stop (start, duration, mean depth, fluctuation as the standard
+    deviation of depth: lower is steadier), max ascent rate in m/min, minimum no-decompression
+    limit in minutes, and the depth profile as [seconds, depth_m] pairs every 15 seconds. No GPS.
     """
     return _dive_details(str(activity_id))
 
 
 def _dive_details(activity_id: str) -> dict:
-    """One dive's curated data. Shared by the dives://{activity_id} resource and the get_dive tool."""
-    match = next((d for d in list_dives() if str(d["activity_id"]) == activity_id), None)
-    if match is None:
+    """One dive's curated data. Shared by the dives://{activity_id} resource, the get_dive tool and debrief_dive."""
+    dives = list_dives()  # newest first
+    i = next((i for i, d in enumerate(dives) if str(d["activity_id"]) == activity_id), None)
+    if i is None:
         raise ResourceNotFoundError(f"No dive with activity_id {activity_id}. Use list_dives to find one.")
+    match = dives[i]
 
     result = {
         "activity_id": match["activity_id"],
         "start_local": match["start_local"],
         "minutes": match["minutes"],
         "max_depth_m": match["max_depth_m"],
+        "surface_interval_min": _surface_interval_min(match, dives[i + 1] if i + 1 < len(dives) else None),
         "avg_depth_m": None,
         "coldest_water_c": None,
+        "safety_stop": None,  # {start_s, duration_s, mean_depth_m, fluctuation_sd_m}
+        "max_ascent_rate_m_min": None,
+        "min_ndl_min": None,
         "profile_step_seconds": unofficial.TRACE_STEP_SECONDS,
         "depth_profile": None,  # [[seconds, depth_m], ...]
     }  # no GPS here on purpose
     try:
-        profile, coldest = unofficial.depth_trace(activity_id)
+        metrics = unofficial.dive_metrics(activity_id)
     except Exception as e:  # unofficial API down or tokens expired: still return the official fields
-        result["note"] = f"Depth profile unavailable from the unofficial garminconnect API: {e}"
+        result["note"] = f"Depth data unavailable from the unofficial garminconnect API: {e}"
         return result
-    result["depth_profile"] = profile
-    result["coldest_water_c"] = coldest
+    for key in ("depth_profile", "coldest_water_c", "safety_stop", "max_ascent_rate_m_min", "min_ndl_min"):
+        result[key] = metrics[key]
+    profile = metrics["depth_profile"]
     if profile:
         result["avg_depth_m"] = round(sum(p[1] for p in profile) / len(profile), 1)
     return result
+
+
+def _surface_interval_min(dive: dict, previous: dict | None) -> float | None:
+    """Minutes between the previous dive's end and this one's start. None if over 24 h (not a repeat dive)."""
+    if previous is None:
+        return None
+    start = datetime.fromisoformat(dive["start_local"])
+    previous_end = datetime.fromisoformat(previous["start_local"]) + timedelta(minutes=previous["minutes"])
+    minutes = (start - previous_end).total_seconds() / 60
+    return round(minutes) if 0 <= minutes <= 24 * 60 else None
 
 
 
@@ -155,12 +198,14 @@ def debrief_dive(
     # starts with this exact dive and doesn't have to go looking for it.
     return [
         UserMessage(_embed(f"dives://{activity_id}", _dive_details(activity_id))),
+        UserMessage(_embed("dives://summary", dive_summary())),  # my usual safety stop, to compare against
         UserMessage(
-            "Debrief this dive like a dive buddy reviewing my computer afterwards. Using the depth profile"
-            " (seconds, metres), describe the descent, the bottom phase and the ascent. Was the ascent"
-            " controlled? Did I do a safety stop around 5 m for about 3 minutes? Compare its depth and"
-            " length with my other dives if list_dives helps. If the profile is missing, say so and debrief"
-            " from the summary fields. Keep it short and use metres and minutes."
+            "Debrief the first dive above like a dive buddy reviewing my computer afterwards."
+            " Using the depth profile (seconds, metres), describe the descent, the bottom phase and the ascent. Was the ascent"
+            " controlled (ascent rate)? Did I do a safety stop around 5 m for about 3 minutes, and was it"
+            " steadier or shakier than my usual one (safety_stops in the summary above)?"
+            " Compare its depth and length with my other dives if list_dives helps."
+            " If the profile is missing, say so and debrief from the summary fields. Keep it short and use metres and minutes."
         ),
     ]
 
