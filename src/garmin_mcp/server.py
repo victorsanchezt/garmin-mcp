@@ -1,43 +1,14 @@
-"""Garmin MCP server: lets Claude read the user's Garmin Connect data."""
-from garmin_personal_api import (
-    GarminPersonalApiClient,
-    PersonalApiAuthenticator,
-    resolve_api_key,
-)
-from garminconnect import Garmin
+"""Garmin MCP server: lets Claude read the user's Garmin Connect data.
+
+This file is only the MCP layer: which tools and resources to offer.
+Fetching is done by official.py (Garmin's Personal API) and unofficial.py (garminconnect).
+"""
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ResourceNotFoundError
 
+from garmin_mcp import official, unofficial
+
 mcp = MCPServer("garmin")
-
-TOKEN_DIR = "~/.garminconnect"  # saved by scripts/login_garminconnect.py; the depth trace is only in this API
-TRACE_STEP_SECONDS = 15  # one depth point per 15 s keeps an hour-long dive to ~240 points
-
-
-def _client() -> GarminPersonalApiClient:
-    """Swap the API key for an access token and return a Garmin client."""
-    with PersonalApiAuthenticator() as auth:
-        token = auth.obtain_token(resolve_api_key())
-    return GarminPersonalApiClient(token.access_token)
-
-
-def _fetch_dives() -> list[dict]:
-    """Every single-gas scuba dive in Garmin Connect, newest first, as Garmin sends them."""
-    dives = []
-    with _client() as client:
-        start = 0
-        while True:
-            page = client.search_activities(
-                start=start,
-                limit=100,
-                activity_type="diving",
-                activity_sub_type="single_gas_diving",
-            )
-            if not page:
-                break
-            dives.extend(page)
-            start += 100
-    return dives
 
 
 @mcp.tool()
@@ -49,7 +20,7 @@ def list_dives(max_minutes: float | None = None) -> list[dict]:
     and the GPS point (lat, lon) where the watch got a fix, or None if it had none.
     """
     result = []
-    for d in _fetch_dives():
+    for d in official.fetch_dives():
         minutes = (d.get("duration") or 0) / 60
         if max_minutes is not None and minutes >= max_minutes:
             continue
@@ -118,59 +89,23 @@ def _dive_details(activity_id: str) -> dict:
     if match is None:
         raise ResourceNotFoundError(f"No dive with activity_id {activity_id}. Use list_dives to find one.")
 
-    garmin = Garmin()
-    garmin.login(TOKEN_DIR)  # reuses saved tokens, no password
-    details = garmin.get_activity_details(activity_id, maxchart=5000)
-    # Garmin sends a table: metricDescriptors names the columns, each row holds a list of numbers.
-    col = {m["key"]: m["metricsIndex"] for m in details.get("metricDescriptors", [])}
-    buckets: dict[int, list[float]] = {}
-    temps = []
-    if "directDepth" in col and "sumDuration" in col:
-        for row in details.get("activityDetailMetrics", []):
-            m = row["metrics"]
-            t, depth = m[col["sumDuration"]], m[col["directDepth"]]
-            if t is None or depth is None:
-                continue
-            buckets.setdefault(int(t // TRACE_STEP_SECONDS), []).append(depth)
-            temp = m[col["directAirTemperature"]] if "directAirTemperature" in col else None
-            if temp is not None and depth > 3:  # below 3 m the sensor reads the water, not your wrist
-                temps.append(temp)
-    profile = [[b * TRACE_STEP_SECONDS, round(sum(v) / len(v), 1)] for b, v in sorted(buckets.items())]
-
-    return {
+    result = {
         "activity_id": match["activity_id"],
         "start_local": match["start_local"],
         "minutes": match["minutes"],
         "max_depth_m": match["max_depth_m"],
-        "avg_depth_m": round(sum(p[1] for p in profile) / len(profile), 1) if profile else None,
-        "coldest_water_c": min(temps) if temps else None,
-        "profile_step_seconds": TRACE_STEP_SECONDS,
-        "depth_profile": profile,  # [[seconds, depth_m], ...]
+        "avg_depth_m": None,
+        "coldest_water_c": None,
+        "profile_step_seconds": unofficial.TRACE_STEP_SECONDS,
+        "depth_profile": None,  # [[seconds, depth_m], ...]
     }  # no GPS here on purpose
-
-
-# One function, two doors: the resource is attached by you or a prompt (deterministic),
-# the tool is called by Claude when it decides it needs a dive.
-@mcp.resource(
-    "dives://{activity_id}",
-    name="dive",
-    title="One dive",
-    description="One dive by its activity_id: date, duration, max and average depth, coldest water, depth profile.",
-    mime_type="application/json",
-)
-def dive(activity_id: str) -> dict:
-    """A resource template: {activity_id} in the URI arrives here as an argument, so one function covers every dive."""
-    return _dive_details(activity_id)
-
-
-@mcp.tool()
-def get_dive(activity_id: int) -> dict:
-    """Get one dive's details by activity_id (from list_dives): date, duration in minutes,
-    max and average depth in metres, coldest water temperature, and the depth profile
-    as [seconds, depth_m] pairs every 15 seconds. No GPS.
-    """
-    return _dive_details(str(activity_id))
-
-
-if __name__ == "__main__":
-    mcp.run()  # talks to Claude over stdin/stdout
+    try:
+        profile, coldest = unofficial.depth_trace(activity_id)
+    except Exception as e:  # unofficial API down or tokens expired: still return the official fields
+        result["note"] = f"Depth profile unavailable from the unofficial garminconnect API: {e}"
+        return result
+    result["depth_profile"] = profile
+    result["coldest_water_c"] = coldest
+    if profile:
+        result["avg_depth_m"] = round(sum(p[1] for p in profile) / len(profile), 1)
+    return result
