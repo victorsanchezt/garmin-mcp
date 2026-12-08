@@ -1,4 +1,4 @@
-"""Check what this server offers beyond tools: resources (and later prompts). Read-only.
+"""Check what this server offers beyond tools: resources and prompts. Read-only.
 
 Usage:
     uv run python scripts/check_resources.py    # writes resources_check.json here
@@ -46,9 +46,18 @@ async def main() -> None:
                 report["resources/read"][uri] = [c.model_dump(exclude_none=True) for c in read.contents]
             except Exception as e:  # keep going, and record what the server said
                 report["resources/read"][uri] = {"error": str(e)}
+        report["prompts/list"] = [p.model_dump(exclude_none=True) for p in (await client.list_prompts()).prompts]
+        report["prompts/get"] = {}
+        for p in (await client.list_prompts()).prompts:
+            try:
+                got = await client.get_prompt(p.name, {})  # no arguments: shows the default version
+                report["prompts/get"][p.name] = [m.model_dump(exclude_none=True) for m in got.messages]
+            except Exception as e:  # e.g. a prompt with a required argument
+                report["prompts/get"][p.name] = {"error": str(e)}
     with open(OUT, "w") as f:
         json.dump(report, f, indent=2, default=str)
-    print(f"{len(report['resources/list'])} resource(s), {len(report['resources/templates/list'])} template(s). Saved to {OUT}")
+    print(f"{len(report['resources/list'])} resource(s), {len(report['resources/templates/list'])} template(s), "
+          f"{len(report['prompts/list'])} prompt(s). Saved to {OUT}")
 
 
 asyncio.run(main())
