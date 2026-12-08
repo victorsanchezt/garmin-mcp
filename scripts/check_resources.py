@@ -31,6 +31,7 @@ async def main() -> None:
         report["resources/templates/list"] = [t.model_dump(exclude_none=True) for t in templates.resource_templates]
 
         uris = [str(r.uri) for r in listed.resources]
+        newest_id = None
         if templates.resource_templates:
             called = await client.call_tool("list_dives", {})
             if called.is_error:
@@ -50,7 +51,8 @@ async def main() -> None:
         report["prompts/get"] = {}
         for p in (await client.list_prompts()).prompts:
             try:
-                got = await client.get_prompt(p.name, {})  # no arguments: shows the default version
+                args = {"activity_id": newest_id} if newest_id and any(a.name == "activity_id" for a in p.arguments or []) else {}
+                got = await client.get_prompt(p.name, args)  # optional arguments left out; activity_id = newest dive
                 report["prompts/get"][p.name] = [m.model_dump(exclude_none=True) for m in got.messages]
             except Exception as e:  # e.g. a prompt with a required argument
                 report["prompts/get"][p.name] = {"error": str(e)}
