@@ -89,6 +89,8 @@ def dive_summary() -> dict:
     }  # no GPS here on purpose
 
 
+# One function, two doors: the resource is attached by you or a prompt (deterministic),
+# the tool is called by Claude when it decides it needs a dive.
 @mcp.resource(
     "dives://{activity_id}",
     name="dive",
@@ -98,6 +100,20 @@ def dive_summary() -> dict:
 )
 def dive(activity_id: str) -> dict:
     """A resource template: {activity_id} in the URI arrives here as an argument, so one function covers every dive."""
+    return _dive_details(activity_id)
+
+
+@mcp.tool()
+def get_dive(activity_id: int) -> dict:
+    """Get one dive's details by activity_id (from list_dives): date, duration in minutes,
+    max and average depth in metres, coldest water temperature, and the depth profile
+    as [seconds, depth_m] pairs every 15 seconds. No GPS.
+    """
+    return _dive_details(str(activity_id))
+
+
+def _dive_details(activity_id: str) -> dict:
+    """One dive's curated data. Shared by the dives://{activity_id} resource and the get_dive tool."""
     match = next((d for d in list_dives() if str(d["activity_id"]) == activity_id), None)
     if match is None:
         raise ResourceNotFoundError(f"No dive with activity_id {activity_id}. Use list_dives to find one.")
@@ -131,6 +147,29 @@ def dive(activity_id: str) -> dict:
         "profile_step_seconds": TRACE_STEP_SECONDS,
         "depth_profile": profile,  # [[seconds, depth_m], ...]
     }  # no GPS here on purpose
+
+
+# One function, two doors: the resource is attached by you or a prompt (deterministic),
+# the tool is called by Claude when it decides it needs a dive.
+@mcp.resource(
+    "dives://{activity_id}",
+    name="dive",
+    title="One dive",
+    description="One dive by its activity_id: date, duration, max and average depth, coldest water, depth profile.",
+    mime_type="application/json",
+)
+def dive(activity_id: str) -> dict:
+    """A resource template: {activity_id} in the URI arrives here as an argument, so one function covers every dive."""
+    return _dive_details(activity_id)
+
+
+@mcp.tool()
+def get_dive(activity_id: int) -> dict:
+    """Get one dive's details by activity_id (from list_dives): date, duration in minutes,
+    max and average depth in metres, coldest water temperature, and the depth profile
+    as [seconds, depth_m] pairs every 15 seconds. No GPS.
+    """
+    return _dive_details(str(activity_id))
 
 
 if __name__ == "__main__":
