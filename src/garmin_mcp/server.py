@@ -209,5 +209,36 @@ def debrief_dive(
         ),
     ]
 
+def main() -> None:
+    """Start the server. Default: stdio, for Claude Desktop. With --http: a web server, for a hosted connector.
+
+    stdio  = the app starts this program and talks through its input and output (one user, one machine).
+    --http = this program listens on a port and answers web requests at /mcp (any client that can reach it).
+    """
+    import argparse
+    import os
+
+    parser = argparse.ArgumentParser(description="Garmin MCP server")
+    parser.add_argument("--http", action="store_true", help="serve streamable HTTP at /mcp instead of stdio")
+    args = parser.parse_args()
+
+    if not args.http:
+        mcp.run()  # talks to Claude over stdin/stdout
+        return
+
+    # Cloud Run tells the container which port to use through $PORT. 0.0.0.0 = accept connections from
+    # outside the container, not just from itself. Locally it defaults to http://127.0.0.1:8000/mcp.
+    hosted = "PORT" in os.environ
+    mcp.run(
+        "streamable-http",
+        host="0.0.0.0" if hosted else "127.0.0.1",
+        port=int(os.environ.get("PORT", 8000)),
+        # Stateless: every request stands alone, so it doesn't matter which Cloud Run instance answers
+        # or whether the instance went to sleep between two messages.
+        stateless_http=True,
+        json_response=True,  # plain JSON replies; none of our tools stream progress
+    )
+
+
 if __name__ == "__main__":
-    mcp.run()  # talks to Claude over stdin/stdout
+    main()

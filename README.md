@@ -72,6 +72,14 @@ You need Python 3.13, [uv](https://docs.astral.sh/uv/), a Garmin Connect account
    ```
 5. **Ask** "How deep was my deepest dive?"
 
+## Run it as a web server
+
+The same server can answer web requests instead of stdio, which is what a hosted connector needs:
+```
+uv run --env-file .env python -m garmin_mcp.server --http
+```
+It listens at `http://127.0.0.1:8000/mcp`. On a host that sets `$PORT` (like Cloud Run) it listens on that port instead. There's no sign-in yet, so only run it on your own machine for now.
+
 ## Testing without Claude
 
 These scripts start the server the way the Claude app does and save what it says to a file. All of them are read-only.
