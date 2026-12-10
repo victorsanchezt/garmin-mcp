@@ -1,4 +1,6 @@
 """Garmin's official Personal API: activity lists and summaries. Logs in with your API key."""
+import time
+
 from garmin_personal_api import (
     GarminPersonalApiClient,
     PersonalApiAuthenticator,
@@ -14,7 +16,18 @@ def _client() -> GarminPersonalApiClient:
 
 
 def fetch_dives() -> list[dict]:
-    """Every single-gas scuba dive in Garmin Connect, newest first, as Garmin sends them."""
+    """Every single-gas scuba dive in Garmin Connect, newest first, as Garmin sends them.
+
+    Tries twice: Garmin's API sometimes fails once and then works straight after.
+    """
+    try:
+        return _fetch_dives_once()
+    except Exception:
+        time.sleep(2)
+        return _fetch_dives_once()
+
+
+def _fetch_dives_once() -> list[dict]:
     dives = []
     with _client() as client:
         start = 0

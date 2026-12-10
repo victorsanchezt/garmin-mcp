@@ -69,6 +69,18 @@ def dive_summary() -> dict:
     }  # no GPS here on purpose
 
 
+
+@mcp.tool()
+def get_dive_summary() -> dict:
+    """Totals across all dives: count, hours underwater, deepest, longest, first and last dive,
+    and my usual safety stop (mean fluctuation as standard deviation of depth, its spread,
+    mean duration and depth). Use it to compare one dive's safety stop with my usual.
+    The first call can be slow: it reads every dive's depth trace once, then uses a cache.
+    """
+    # Same function as the dives://summary resource: one function, two doors. Clients that
+    # don't show resources (like Claude Desktop) can still reach it through this tool.
+    return dive_summary()
+
 def _safety_stop_summary(dives: list[dict]) -> dict:
     """Your usual safety-stop steadiness, recomputed on every read so a new dive counts straight away.
 
