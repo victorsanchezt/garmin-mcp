@@ -15,7 +15,7 @@ from garminconnect import Garmin
 
 TOKEN_DIR = "~/.garminconnect"
 CACHE_DIR = Path("~/.cache/garmin-mcp/dives").expanduser()
-CACHE_VERSION = 1
+CACHE_VERSION = 2  # 2: added fast_ascent_s and longest_fast_ascent_s
 
 TRACE_STEP_SECONDS = 15  # one depth point per 15 s keeps an hour-long dive to ~240 points
 STOP_BAND_M = (3.0, 6.5)  # a safety stop is held around 5 m
@@ -23,6 +23,9 @@ STOP_MIN_SECONDS = 60  # shorter than this is just passing through
 STOP_MAX_EXCURSION_SECONDS = 15  # brief drifts out of the band don't end the stop
 STOP_MIN_DIVE_DEPTH_M = 10.0  # on shallow dives the whole dive sits in the band
 ASCENT_WINDOW_SECONDS = 10  # ascent rate is measured over 10 s, so sensor noise doesn't spike it
+FAST_ASCENT_M_MIN = 9.0  # the usual recreational ascent-rate limit
+FAST_ASCENT_SMOOTH_SECONDS = 5  # rate over a rolling 5 s window, so one noisy sample doesn't count
+MAX_SAMPLE_GAP_SECONDS = 5  # a gap longer than this in the trace counts as 5 s at most
 
 
 def _samples(activity_id: str) -> list[dict]:
@@ -97,6 +100,31 @@ def _max_ascent_rate(samples: list[dict]) -> float | None:
     return round(best, 1) if best is not None else None
 
 
+def _fast_ascent(samples: list[dict]) -> tuple[int | None, int | None]:
+    """(total seconds, longest unbroken seconds) spent ascending faster than FAST_ASCENT_M_MIN.
+
+    The rate at each sample is measured over the previous FAST_ASCENT_SMOOTH_SECONDS,
+    so a single jumpy reading doesn't count as a fast ascent.
+    """
+    if len(samples) < 2:
+        return None, None
+    total = longest = run = 0.0
+    j = 0
+    for i in range(1, len(samples)):
+        while samples[i]["t"] - samples[j + 1]["t"] >= FAST_ASCENT_SMOOTH_SECONDS:
+            j += 1  # j = latest sample at least the window's length before i
+        span = samples[i]["t"] - samples[j]["t"]
+        rate = (samples[j]["depth"] - samples[i]["depth"]) / span * 60 if span > 0 else 0.0
+        dt = min(samples[i]["t"] - samples[i - 1]["t"], MAX_SAMPLE_GAP_SECONDS)
+        if rate > FAST_ASCENT_M_MIN:
+            run += dt
+            total += dt
+            longest = max(longest, run)
+        else:
+            run = 0.0
+    return round(total), round(longest)
+
+
 def dive_metrics(activity_id: str) -> dict:
     """Depth profile and derived stats for one dive, from the cache when we have it."""
     cache_file = CACHE_DIR / f"{activity_id}.json"
@@ -114,8 +142,11 @@ def dive_metrics(activity_id: str) -> dict:
         "coldest_water_c": min(temps) if temps else None,
         "safety_stop": _safety_stop(samples),
         "max_ascent_rate_m_min": _max_ascent_rate(samples),
+        "fast_ascent_s": None,  # total seconds ascending faster than FAST_ASCENT_M_MIN
+        "longest_fast_ascent_s": None,  # longest unbroken stretch of that
         "min_ndl_min": round(min(ndls) / 60, 1) if ndls else None,
     }
+    metrics["fast_ascent_s"], metrics["longest_fast_ascent_s"] = _fast_ascent(samples)
     if samples:  # don't cache an empty answer: it may just be Garmin having a bad moment
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
         cache_file.write_text(json.dumps(metrics))

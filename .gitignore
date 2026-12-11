@@ -21,3 +21,4 @@ mcp_server.log
 
 # Resource check output
 resources_check.json
+ascent_check.json
