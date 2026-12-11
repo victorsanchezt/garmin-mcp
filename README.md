@@ -91,7 +91,7 @@ Set `PUBLIC_URL` (the server's public address) and sign-in turns on (`src/garmin
 | `ALLOWED_EMAILS` | comma-separated emails allowed to sign in |
 | `AUTH_FAKE_LOGIN=1` | local testing only: type an email instead of signing in. Ignored on Cloud Run |
 
-To try the real GitHub sign-in locally, run with `PUBLIC_URL=http://localhost:8000` and open the MCP Inspector or add `http://localhost:8000/mcp` as a connector in Claude Code. `scripts/check_signin.py` walks the whole flow in fake-login mode.
+To try the real GitHub sign-in locally, start the server with `PUBLIC_URL=http://localhost:8000`, then run `uv run python scripts/try_signin.py`: it plays Claude, opens your browser to sign in and lists the tools. `scripts/check_signin.py` walks the whole flow in fake-login mode.
 
 ## Testing without Claude
 
