@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in · Garmin MCP</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 26rem; margin: 15vh auto; padding: 0 1rem; color: #222; }
+  h1 { font-size: 1.3rem; }
+  .who { color: #555; font-size: .95rem; }
+  button { font: inherit; padding: .7rem 1.1rem; border-radius: .4rem; border: 1px solid #222; background: #222; color: #fff; cursor: pointer; width: 100%; }
+  input { font: inherit; padding: .6rem; width: 100%; box-sizing: border-box; margin-bottom: .5rem; }
+  #msg { margin-top: 1rem; color: #b00; }
+</style>
+</head>
+<body>
+<h1>Sign in to Garmin MCP</h1>
+<p class="who">{{CLIENT}} is asking to read your dive data.</p>
+<div id="real"><button id="github">Sign in with GitHub</button></div>
+<div id="fake" hidden>
+  <p class="who">Local test mode: type an email instead of signing in.</p>
+  <input id="email" type="email" placeholder="you@example.com"><button id="fakego">Continue</button>
+</div>
+<p id="msg"></p>
+
+<script type="module">
+const TXN = {{TXN}};
+const FAKE = {{FAKE}};
+const msg = (t) => document.getElementById("msg").textContent = t;
+
+// Send the proof of who you are to our server; it answers with where to go next (back to Claude).
+async function finish(idToken) {
+  const r = await fetch("/login/complete", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({txn: TXN, id_token: idToken}),
+  });
+  const body = await r.json();
+  if (body.redirect) location.href = body.redirect; else msg(body.error || "Sign-in failed.");
+}
+
+if (FAKE) {
+  document.getElementById("real").hidden = true;
+  document.getElementById("fake").hidden = false;
+  document.getElementById("fakego").onclick = () => finish(document.getElementById("email").value);
+} else {
+  // Firebase does the GitHub login in a pop-up and gives us a signed ID token.
+  const { initializeApp } = await import("https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js");
+  const { getAuth, GithubAuthProvider, signInWithPopup } =
+    await import("https://www.gstatic.com/firebasejs/13.5.0/firebase-auth.js");
+  const auth = getAuth(initializeApp({{CONFIG}}));
+  document.getElementById("github").onclick = async () => {
+    try {
+      const result = await signInWithPopup(auth, new GithubAuthProvider());
+      await finish(await result.user.getIdToken());
+    } catch (e) {
+      msg(e.code === "auth/popup-blocked" ? "Allow pop-ups for this page and try again." : (e.message || String(e)));
+    }
+  };
+}
+</script>
+</body>
+</html>

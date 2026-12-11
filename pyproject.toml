@@ -7,7 +7,10 @@ requires-python = ">=3.13"
 dependencies = [
     "garmin-connect-personal-api-python>=1.1.0",
     "garminconnect>=0.3.21",
+    "google-auth>=2.40",
+    "google-cloud-firestore>=2.20",
     "mcp[cli]>=2.3.0",
+    "requests>=2.34.2",
 ]
 
 [project.scripts]

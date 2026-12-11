@@ -78,7 +78,20 @@ The same server can answer web requests instead of stdio, which is what a hosted
 ```
 uv run --env-file .env python -m garmin_mcp.server --http
 ```
-It listens at `http://127.0.0.1:8000/mcp`. On a host that sets `$PORT` (like Cloud Run) it listens on that port instead. There's no sign-in yet, so only run it on your own machine for now.
+It listens at `http://127.0.0.1:8000/mcp`, with no sign-in, so only your own machine can reach it.
+
+### Sign-in (hosted)
+
+Set `PUBLIC_URL` (the server's public address) and sign-in turns on (`src/garmin_mcp/auth.py`). The server becomes a small OAuth server that Claude registers with; the login itself is "Sign in with GitHub" through Firebase Authentication, and only emails in `ALLOWED_EMAILS` get in. Tokens are stored hashed, in Firestore on Cloud Run and in memory locally. Only Claude's callback (`https://claude.ai/api/mcp/auth_callback`) and `localhost` may receive tokens.
+
+| Setting | What it is |
+|---|---|
+| `PUBLIC_URL` | e.g. `https://garmin-mcp-xxxx.run.app`; turns sign-in on. Required when `$PORT` is set |
+| `FIREBASE_API_KEY`, `FIREBASE_AUTH_DOMAIN`, `FIREBASE_PROJECT_ID` | from the Firebase web app's `firebaseConfig` (public values) |
+| `ALLOWED_EMAILS` | comma-separated emails allowed to sign in |
+| `AUTH_FAKE_LOGIN=1` | local testing only: type an email instead of signing in. Ignored on Cloud Run |
+
+To try the real GitHub sign-in locally, run with `PUBLIC_URL=http://localhost:8000` and open the MCP Inspector or add `http://localhost:8000/mcp` as a connector in Claude Code. `scripts/check_signin.py` walks the whole flow in fake-login mode.
 
 ## Testing without Claude
 

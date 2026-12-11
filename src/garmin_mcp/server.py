@@ -4,6 +4,7 @@ This file is only the MCP layer: which tools, resources and prompts to offer.
 Fetching is done by official.py (Garmin's Personal API) and unofficial.py (garminconnect).
 """
 import json
+import os
 import statistics
 from datetime import datetime, timedelta
 from typing import Annotated
@@ -14,9 +15,14 @@ from mcp.server.mcpserver.prompts.base import UserMessage
 from mcp_types import EmbeddedResource, TextResourceContents
 from pydantic import Field
 
-from garmin_mcp import official, unofficial
+from garmin_mcp import auth, official, unofficial
 
-mcp = MCPServer("garmin")
+# Hosted (--http with PUBLIC_URL set, e.g. on Cloud Run): require sign-in. See auth.py.
+# Locally over stdio, or --http without PUBLIC_URL, there's no sign-in: only your own machine can reach it.
+_auth_kwargs, _auth_routes = auth.setup(os.environ["PUBLIC_URL"]) if os.environ.get("PUBLIC_URL") else ({}, [])
+mcp = MCPServer("garmin", **_auth_kwargs)
+for _path, _methods, _handler in _auth_routes:
+    mcp.custom_route(_path, methods=_methods)(_handler)
 
 
 @mcp.tool()
@@ -216,7 +222,6 @@ def main() -> None:
     --http = this program listens on a port and answers web requests at /mcp (any client that can reach it).
     """
     import argparse
-    import os
 
     parser = argparse.ArgumentParser(description="Garmin MCP server")
     parser.add_argument("--http", action="store_true", help="serve streamable HTTP at /mcp instead of stdio")
@@ -229,6 +234,9 @@ def main() -> None:
     # Cloud Run tells the container which port to use through $PORT. 0.0.0.0 = accept connections from
     # outside the container, not just from itself. Locally it defaults to http://127.0.0.1:8000/mcp.
     hosted = "PORT" in os.environ
+    if hosted and not os.environ.get("PUBLIC_URL"):
+        # Never serve your dives to the open internet without sign-in.
+        raise SystemExit("PUBLIC_URL must be set when hosted: it turns on sign-in.")
     mcp.run(
         "streamable-http",
         host="0.0.0.0" if hosted else "127.0.0.1",
