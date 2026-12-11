@@ -66,6 +66,7 @@ def dive_summary() -> dict:
         "first_dive": dives[-1]["start_local"][:10],
         "last_dive": dives[0]["start_local"][:10],
         "safety_stops": _safety_stop_summary(dives),
+        "fast_ascents": _fast_ascent_baseline(dives[:BASELINE_DIVES]),  # my most recent 20 dives
     }  # no GPS here on purpose
 
 
@@ -74,7 +75,9 @@ def dive_summary() -> dict:
 def get_dive_summary() -> dict:
     """Totals across all dives: count, hours underwater, deepest, longest, first and last dive,
     and my usual safety stop (mean fluctuation as standard deviation of depth, its spread,
-    mean duration and depth). Use it to compare one dive's safety stop with my usual.
+    mean duration and depth), and my usual fast-ascent episodes per dive over my most recent
+    20 dives with two upper limits (mean + 3 SD, and a c-chart limit for counts).
+    Use it to compare one dive with my usual.
     The first call can be slow: it reads every dive's depth trace once, then uses a cache.
     """
     # Same function as the dives://summary resource: one function, two doors. Clients that
@@ -122,7 +125,8 @@ def get_dive(activity_id: int) -> dict:
     max and average depth in metres, coldest water temperature, surface interval since the
     previous dive, safety stop (start, duration, mean depth, fluctuation as the standard
     deviation of depth: lower is steadier), max ascent rate in m/min, seconds spent ascending
-    faster than 9 m/min (total, longest unbroken stretch, and episodes of 5 s or more), minimum no-decompression
+    faster than 9 m/min (total, longest unbroken stretch, and episodes of 5 s or more, compared
+    with the 20 dives before it: mean + 3 SD and c-chart limits, above_3sd, above_c_chart), minimum no-decompression
     limit in minutes, and the depth profile as [seconds, depth_m] pairs every 15 seconds. No GPS.
     """
     return _dive_details(str(activity_id))
@@ -164,7 +168,42 @@ def _dive_details(activity_id: str) -> dict:
     profile = metrics["depth_profile"]
     if profile:
         result["avg_depth_m"] = round(sum(p[1] for p in profile) / len(profile), 1)
+    # Compare with the dives just before this one, so the dive isn't part of its own baseline.
+    baseline = _fast_ascent_baseline(dives[i + 1:i + 1 + BASELINE_DIVES])
+    episodes = metrics["fast_ascent_episodes"]
+    if baseline.get("limit_3sd") is not None and episodes is not None:
+        baseline["above_3sd"] = episodes > baseline["limit_3sd"]
+        baseline["above_c_chart"] = episodes > baseline["c_chart_limit"]
+    result["fast_ascent_baseline"] = baseline
     return result
+
+
+BASELINE_DIVES = 20  # rolling baseline: my most recent 20 dives, so it moves as my diving improves
+
+
+def _fast_ascent_baseline(dives: list[dict]) -> dict:
+    """Usual number of fast-ascent episodes per dive, and two upper limits for "unusual".
+
+    limit_3sd: mean + 3 SD (the habit; assumes roughly normal data).
+    c_chart_limit: mean + 3 * sqrt(mean), Shewhart's c-chart for counts (assumes Poisson counts).
+    """
+    try:
+        counts = [c for d in dives
+                  if (c := unofficial.dive_metrics(str(d["activity_id"]))["fast_ascent_episodes"]) is not None]
+    except Exception as e:
+        return {"note": f"Unavailable from the unofficial garminconnect API: {e}"}
+    if len(counts) < 2:
+        return {"dives": len(counts), "note": "Too few earlier dives for a baseline."}
+    mean, sd = statistics.fmean(counts), statistics.stdev(counts)
+    return {
+        "dives": len(counts),
+        "first_date": dives[len(dives) - 1]["start_local"][:10],
+        "last_date": dives[0]["start_local"][:10],
+        "mean_episodes": round(mean, 2),
+        "sd_episodes": round(sd, 2),
+        "limit_3sd": round(mean + 3 * sd, 2),
+        "c_chart_limit": round(mean + 3 * mean ** 0.5, 2),
+    }
 
 
 def _surface_interval_min(dive: dict, previous: dict | None) -> float | None:
