@@ -179,6 +179,7 @@ def _dive_details(activity_id: str) -> dict:
 
 
 BASELINE_DIVES = 20  # rolling baseline: my most recent 20 dives, so it moves as my diving improves
+MIN_BASELINE_DIVES = 10  # with fewer, the SD is too uncertain for a 3 SD limit to mean much
 
 
 def _fast_ascent_baseline(dives: list[dict]) -> dict:
@@ -192,8 +193,8 @@ def _fast_ascent_baseline(dives: list[dict]) -> dict:
                   if (c := unofficial.dive_metrics(str(d["activity_id"]))["fast_ascent_episodes"]) is not None]
     except Exception as e:
         return {"note": f"Unavailable from the unofficial garminconnect API: {e}"}
-    if len(counts) < 2:
-        return {"dives": len(counts), "note": "Too few earlier dives for a baseline."}
+    if len(counts) < MIN_BASELINE_DIVES:
+        return {"dives": len(counts), "note": f"Too few earlier dives for a baseline (need {MIN_BASELINE_DIVES})."}
     mean, sd = statistics.fmean(counts), statistics.stdev(counts)
     return {
         "dives": len(counts),
