@@ -122,7 +122,7 @@ def get_dive(activity_id: int) -> dict:
     max and average depth in metres, coldest water temperature, surface interval since the
     previous dive, safety stop (start, duration, mean depth, fluctuation as the standard
     deviation of depth: lower is steadier), max ascent rate in m/min, seconds spent ascending
-    faster than 9 m/min (total and longest unbroken stretch), minimum no-decompression
+    faster than 9 m/min (total, longest unbroken stretch, and episodes of 5 s or more), minimum no-decompression
     limit in minutes, and the depth profile as [seconds, depth_m] pairs every 15 seconds. No GPS.
     """
     return _dive_details(str(activity_id))
@@ -148,6 +148,7 @@ def _dive_details(activity_id: str) -> dict:
         "max_ascent_rate_m_min": None,
         "fast_ascent_s": None,  # total seconds ascending faster than 9 m/min (5 s rolling rate)
         "longest_fast_ascent_s": None,  # longest unbroken stretch of that
+        "fast_ascent_episodes": None,  # separate runs of 5 s or more: roughly how often the watch warned
         "min_ndl_min": None,
         "profile_step_seconds": unofficial.TRACE_STEP_SECONDS,
         "depth_profile": None,  # [[seconds, depth_m], ...]
@@ -158,7 +159,7 @@ def _dive_details(activity_id: str) -> dict:
         result["note"] = f"Depth data unavailable from the unofficial garminconnect API: {e}"
         return result
     for key in ("depth_profile", "coldest_water_c", "safety_stop", "max_ascent_rate_m_min",
-                "fast_ascent_s", "longest_fast_ascent_s", "min_ndl_min"):
+                "fast_ascent_s", "longest_fast_ascent_s", "fast_ascent_episodes", "min_ndl_min"):
         result[key] = metrics[key]
     profile = metrics["depth_profile"]
     if profile:

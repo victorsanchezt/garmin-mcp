@@ -15,7 +15,7 @@ from garminconnect import Garmin
 
 TOKEN_DIR = "~/.garminconnect"
 CACHE_DIR = Path("~/.cache/garmin-mcp/dives").expanduser()
-CACHE_VERSION = 2  # 2: added fast_ascent_s and longest_fast_ascent_s
+CACHE_VERSION = 3  # 2: fast_ascent_s, longest_fast_ascent_s; 3: fast_ascent_episodes
 
 TRACE_STEP_SECONDS = 15  # one depth point per 15 s keeps an hour-long dive to ~240 points
 STOP_BAND_M = (3.0, 6.5)  # a safety stop is held around 5 m
@@ -25,6 +25,7 @@ STOP_MIN_DIVE_DEPTH_M = 10.0  # on shallow dives the whole dive sits in the band
 ASCENT_WINDOW_SECONDS = 10  # ascent rate is measured over 10 s, so sensor noise doesn't spike it
 FAST_ASCENT_M_MIN = 9.0  # the usual recreational ascent-rate limit
 FAST_ASCENT_SMOOTH_SECONDS = 5  # rate over a rolling 5 s window, so one noisy sample doesn't count
+FAST_ASCENT_EPISODE_SECONDS = 5  # a run this long counts as one episode (roughly one watch warning)
 MAX_SAMPLE_GAP_SECONDS = 5  # a gap longer than this in the trace counts as 5 s at most
 
 
@@ -100,15 +101,18 @@ def _max_ascent_rate(samples: list[dict]) -> float | None:
     return round(best, 1) if best is not None else None
 
 
-def _fast_ascent(samples: list[dict]) -> tuple[int | None, int | None]:
-    """(total seconds, longest unbroken seconds) spent ascending faster than FAST_ASCENT_M_MIN.
+def _fast_ascent(samples: list[dict]) -> tuple[int | None, int | None, int | None]:
+    """(total seconds, longest unbroken seconds, episodes) spent ascending faster than FAST_ASCENT_M_MIN.
+
+    An episode is an unbroken run of at least FAST_ASCENT_EPISODE_SECONDS.
 
     The rate at each sample is measured over the previous FAST_ASCENT_SMOOTH_SECONDS,
     so a single jumpy reading doesn't count as a fast ascent.
     """
     if len(samples) < 2:
-        return None, None
+        return None, None, None
     total = longest = run = 0.0
+    episodes = 0
     j = 0
     for i in range(1, len(samples)):
         while samples[i]["t"] - samples[j + 1]["t"] >= FAST_ASCENT_SMOOTH_SECONDS:
@@ -121,8 +125,12 @@ def _fast_ascent(samples: list[dict]) -> tuple[int | None, int | None]:
             total += dt
             longest = max(longest, run)
         else:
+            if run >= FAST_ASCENT_EPISODE_SECONDS:
+                episodes += 1
             run = 0.0
-    return round(total), round(longest)
+    if run >= FAST_ASCENT_EPISODE_SECONDS:
+        episodes += 1
+    return round(total), round(longest), episodes
 
 
 def dive_metrics(activity_id: str) -> dict:
@@ -144,9 +152,10 @@ def dive_metrics(activity_id: str) -> dict:
         "max_ascent_rate_m_min": _max_ascent_rate(samples),
         "fast_ascent_s": None,  # total seconds ascending faster than FAST_ASCENT_M_MIN
         "longest_fast_ascent_s": None,  # longest unbroken stretch of that
+        "fast_ascent_episodes": None,  # runs of 5 s or more: roughly how often the watch warned
         "min_ndl_min": round(min(ndls) / 60, 1) if ndls else None,
     }
-    metrics["fast_ascent_s"], metrics["longest_fast_ascent_s"] = _fast_ascent(samples)
+    metrics["fast_ascent_s"], metrics["longest_fast_ascent_s"], metrics["fast_ascent_episodes"] = _fast_ascent(samples)
     if samples:  # don't cache an empty answer: it may just be Garmin having a bad moment
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
         cache_file.write_text(json.dumps(metrics))
